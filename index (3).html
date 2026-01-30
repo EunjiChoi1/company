@@ -1,0 +1,854 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>퇴근 러너 - Office Escape Runner</title>
+    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Noto+Sans+KR:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        
+        body {
+            font-family: "Press Start 2P", "Noto Sans KR", sans-serif;
+            overflow: hidden;
+        }
+        
+        @keyframes bounce {
+            from { transform: translateY(0px); }
+            to { transform: translateY(-10px); }
+        }
+        
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            25% { transform: translateX(-5px); }
+            75% { transform: translateX(5px); }
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <!-- React & ReactDOM from CDN -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        function OfficeEscapeRunner() {
+            const canvasRef = useRef(null);
+            const [gameState, setGameState] = useState('start');
+            const [score, setScore] = useState(0);
+            const [energy, setEnergy] = useState(100);
+            const [timeLeft, setTimeLeft] = useState(100);
+            const [distanceToExit, setDistanceToExit] = useState(1000);
+            const [speed, setSpeed] = useState(1.0);
+            
+            const stateRef = useRef({
+                playerY: 0,
+                playerVelY: 0,
+                isJumping: false,
+                runFrame: 0,
+                obstacles: [],
+                items: [],
+                buffs: {
+                    coffeeActive: false,
+                    coffeeEnd: 0,
+                    shieldActive: false,
+                    shieldEnd: 0,
+                    timeFreeze: false,
+                    freezeEnd: 0
+                },
+                lastObstacleSpawn: 0,
+                lastItemSpawn: 0,
+                lastEnergyDecrease: 0,
+                lastTimeDecrease: 0,
+                feedbackTexts: [],
+                screenShake: 0,
+                distance: 1000,
+                currentSpeed: 1.0,
+                currentEnergy: 100,
+                currentTime: 100
+            });
+
+            const CANVAS_WIDTH = 800;
+            const CANVAS_HEIGHT = 600;
+            const GROUND_Y = 480;
+            const PLAYER_X = 150;
+            const GRAVITY = 0.6;
+            const JUMP_FORCE = -12;
+
+            const OBSTACLE_TYPES = [
+                { label: '상사 잔소리', width: 40, height: 60, color: '#e74c3c', aerial: false },
+                { label: '추가업무', width: 50, height: 50, color: '#e67e22', aerial: false },
+                { label: '광고주 전화', width: 35, height: 35, color: '#9b59b6', aerial: true },
+                { label: '급회의', width: 55, height: 55, color: '#3498db', aerial: false },
+                { label: '메일 폭탄', width: 45, height: 45, color: '#1abc9c', aerial: true }
+            ];
+
+            const ITEM_TYPES = [
+                { label: '☕', type: 'coffee', energy: 20, color: '#8B4513' },
+                { label: '🥤', type: 'drink', energy: 35, color: '#FF6B6B' },
+                { label: '🎫', type: 'pass', energy: 0, color: '#FFD700' }
+            ];
+
+            const drawPlayer = (ctx, x, y, frame) => {
+                const s = stateRef.current;
+                
+                if (s.buffs.shieldActive) {
+                    ctx.strokeStyle = '#FFD700';
+                    ctx.lineWidth = 3;
+                    ctx.beginPath();
+                    ctx.arc(x + 15, y + 30, 40, 0, Math.PI * 2);
+                    ctx.stroke();
+                }
+
+                ctx.fillStyle = '#f3d0b0';
+                ctx.beginPath();
+                ctx.arc(x + 15, y + 15, 15, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.fillStyle = '#8B4513';
+                ctx.beginPath();
+                ctx.arc(x + 15, y + 10, 16, Math.PI, Math.PI * 2);
+                ctx.fill();
+
+                ctx.fillStyle = '#000';
+                ctx.fillRect(x + 10, y + 13, 2, 2);
+                ctx.fillRect(x + 18, y + 13, 2, 2);
+
+                ctx.strokeStyle = '#000';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.arc(x + 15, y + 18, 5, 0, Math.PI);
+                ctx.stroke();
+
+                ctx.fillStyle = '#2c3e50';
+                ctx.fillRect(x + 5, y + 30, 20, 30);
+
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(x + 10, y + 32, 10, 15);
+
+                ctx.fillStyle = '#c0392b';
+                ctx.fillRect(x + 13, y + 32, 4, 20);
+
+                ctx.fillStyle = '#795548';
+                ctx.fillRect(x + 25, y + 40, 12, 10);
+                ctx.strokeStyle = '#5D4037';
+                ctx.strokeRect(x + 25, y + 40, 12, 10);
+
+                const legOffset = Math.sin(frame * 0.3) * 8;
+                ctx.strokeStyle = '#2c3e50';
+                ctx.lineWidth = 5;
+                ctx.lineCap = 'round';
+                
+                ctx.beginPath();
+                ctx.moveTo(x + 10, y + 60);
+                ctx.lineTo(x + 10 + legOffset, y + 75);
+                ctx.stroke();
+                
+                ctx.beginPath();
+                ctx.moveTo(x + 20, y + 60);
+                ctx.lineTo(x + 20 - legOffset, y + 75);
+                ctx.stroke();
+
+                ctx.beginPath();
+                ctx.moveTo(x + 20, y + 35);
+                ctx.lineTo(x + 28, y + 42);
+                ctx.stroke();
+            };
+
+            const drawObstacle = (ctx, obs) => {
+                ctx.fillStyle = obs.color;
+                ctx.fillRect(obs.x, obs.y, obs.width, obs.height);
+                ctx.strokeStyle = '#000';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(obs.x, obs.y, obs.width, obs.height);
+                
+                ctx.fillStyle = '#fff';
+                ctx.font = '10px Arial';
+                ctx.textAlign = 'center';
+                const lines = obs.label.split(' ');
+                lines.forEach((line, i) => {
+                    ctx.fillText(line, obs.x + obs.width / 2, obs.y + obs.height / 2 + i * 12);
+                });
+            };
+
+            const drawItem = (ctx, item) => {
+                ctx.fillStyle = item.color;
+                ctx.beginPath();
+                ctx.arc(item.x, item.y, 15, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle = '#000';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+                
+                ctx.font = '20px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText(item.label, item.x, item.y + 7);
+            };
+
+            const checkCollision = (x1, y1, w1, h1, x2, y2, w2, h2) => {
+                return x1 < x2 + w2 && x1 + w1 > x2 && y1 < y2 + h2 && y1 + h1 > y2;
+            };
+
+            const addFeedback = (text, color = '#FFD700') => {
+                stateRef.current.feedbackTexts.push({
+                    text,
+                    x: CANVAS_WIDTH / 2,
+                    y: 200,
+                    alpha: 1,
+                    color,
+                    time: Date.now()
+                });
+            };
+
+            useEffect(() => {
+                if (gameState !== 'playing') return;
+
+                const canvas = canvasRef.current;
+                const ctx = canvas.getContext('2d');
+                let animationId;
+                const s = stateRef.current;
+
+                const gameLoop = (timestamp) => {
+                    const gradient = ctx.createLinearGradient(0, 0, 0, CANVAS_HEIGHT);
+                    gradient.addColorStop(0, '#1a1a2e');
+                    gradient.addColorStop(1, '#16213e');
+                    ctx.fillStyle = gradient;
+                    ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+                    for (let i = 0; i < 10; i++) {
+                        ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+                        const h = 100 + Math.random() * 150;
+                        ctx.fillRect(i * 90, CANVAS_HEIGHT - h - 80, 70, h);
+                    }
+
+                    ctx.fillStyle = '#34495e';
+                    ctx.fillRect(0, GROUND_Y, CANVAS_WIDTH, CANVAS_HEIGHT - GROUND_Y);
+                    ctx.fillStyle = '#2c3e50';
+                    ctx.fillRect(0, GROUND_Y, CANVAS_WIDTH, 5);
+
+                    if (s.screenShake > 0) {
+                        ctx.save();
+                        ctx.translate(
+                            Math.random() * s.screenShake - s.screenShake / 2,
+                            Math.random() * s.screenShake - s.screenShake / 2
+                        );
+                        s.screenShake *= 0.9;
+                        if (s.screenShake < 0.1) s.screenShake = 0;
+                    }
+
+                    if (s.isJumping) {
+                        s.playerVelY += GRAVITY;
+                        s.playerY += s.playerVelY;
+
+                        if (s.playerY >= 0) {
+                            s.playerY = 0;
+                            s.playerVelY = 0;
+                            s.isJumping = false;
+                        }
+                    }
+
+                    s.runFrame++;
+                    drawPlayer(ctx, PLAYER_X, GROUND_Y - 80 + s.playerY, s.runFrame);
+
+                    const now = Date.now();
+                    if (now - s.lastEnergyDecrease > 200) {
+                        let energyDecRate = s.buffs.coffeeActive ? 0.3 : 0.6;
+                        s.currentEnergy -= energyDecRate;
+                        s.lastEnergyDecrease = now;
+                    }
+
+                    if (now - s.lastTimeDecrease > 200) {
+                        if (!s.buffs.timeFreeze) {
+                            s.currentTime -= 0.5 * (1 + s.currentSpeed * 0.1);
+                        }
+                        s.lastTimeDecrease = now;
+                    }
+
+                    s.currentSpeed += 0.0003;
+                    s.distance -= 0.5 * s.currentSpeed;
+
+                    const obstacleInterval = Math.max(800, 2000 - s.currentSpeed * 200);
+                    if (now - s.lastObstacleSpawn > obstacleInterval) {
+                        const type = OBSTACLE_TYPES[Math.floor(Math.random() * OBSTACLE_TYPES.length)];
+                        const newObs = {
+                            ...type,
+                            x: CANVAS_WIDTH,
+                            y: type.aerial ? GROUND_Y - 150 : GROUND_Y - type.height,
+                            speed: 3 * s.currentSpeed
+                        };
+                        s.obstacles.push(newObs);
+                        s.lastObstacleSpawn = now;
+                    }
+
+                    const itemInterval = Math.max(2000, 4000 - s.currentSpeed * 100);
+                    if (now - s.lastItemSpawn > itemInterval && Math.random() < 0.7) {
+                        const type = ITEM_TYPES[Math.floor(Math.random() * ITEM_TYPES.length)];
+                        const newItem = {
+                            ...type,
+                            x: CANVAS_WIDTH,
+                            y: GROUND_Y - 100 - Math.random() * 100,
+                            speed: 3 * s.currentSpeed
+                        };
+                        s.items.push(newItem);
+                        s.lastItemSpawn = now;
+                    }
+
+                    s.obstacles = s.obstacles.filter(obs => {
+                        obs.x -= obs.speed;
+                        
+                        if (obs.x + obs.width < 0) return false;
+
+                        drawObstacle(ctx, obs);
+
+                        if (checkCollision(
+                            PLAYER_X, GROUND_Y - 80 + s.playerY,
+                            30, 80,
+                            obs.x, obs.y,
+                            obs.width, obs.height
+                        )) {
+                            if (!s.buffs.shieldActive) {
+                                s.currentEnergy -= 15;
+                                s.screenShake = 10;
+                                addFeedback('-15 에너지!', '#e74c3c');
+                            } else {
+                                addFeedback('실드 방어!', '#FFD700');
+                            }
+                            return false;
+                        }
+
+                        return true;
+                    });
+
+                    s.items = s.items.filter(item => {
+                        item.x -= item.speed;
+                        
+                        if (item.x + 30 < 0) return false;
+
+                        drawItem(ctx, item);
+
+                        if (checkCollision(
+                            PLAYER_X, GROUND_Y - 80 + s.playerY,
+                            30, 80,
+                            item.x - 15, item.y - 15,
+                            30, 30
+                        )) {
+                            if (item.type === 'coffee') {
+                                s.currentEnergy = Math.min(100, s.currentEnergy + 20);
+                                s.buffs.coffeeActive = true;
+                                s.buffs.coffeeEnd = now + 2000;
+                                addFeedback('☕ +20 에너지!', '#8B4513');
+                            } else if (item.type === 'drink') {
+                                s.currentEnergy = Math.min(100, s.currentEnergy + 35);
+                                s.buffs.shieldActive = true;
+                                s.buffs.shieldEnd = now + 3000;
+                                addFeedback('🥤 +35 에너지! 실드!', '#FF6B6B');
+                            } else if (item.type === 'pass') {
+                                s.buffs.timeFreeze = true;
+                                s.buffs.freezeEnd = now + 3000;
+                                addFeedback('🎫 야근 면제권 획득!', '#FFD700');
+                            }
+                            return false;
+                        }
+
+                        return true;
+                    });
+
+                    if (s.buffs.coffeeActive && now > s.buffs.coffeeEnd) {
+                        s.buffs.coffeeActive = false;
+                    }
+                    if (s.buffs.shieldActive && now > s.buffs.shieldEnd) {
+                        s.buffs.shieldActive = false;
+                    }
+                    if (s.buffs.timeFreeze && now > s.buffs.freezeEnd) {
+                        s.buffs.timeFreeze = false;
+                    }
+
+                    s.feedbackTexts = s.feedbackTexts.filter(fb => {
+                        fb.y -= 1;
+                        fb.alpha -= 0.02;
+                        
+                        ctx.save();
+                        ctx.globalAlpha = fb.alpha;
+                        ctx.fillStyle = fb.color;
+                        ctx.font = 'bold 24px "Press Start 2P", monospace';
+                        ctx.textAlign = 'center';
+                        ctx.strokeStyle = '#000';
+                        ctx.lineWidth = 3;
+                        ctx.strokeText(fb.text, fb.x, fb.y);
+                        ctx.fillText(fb.text, fb.x, fb.y);
+                        ctx.restore();
+
+                        return fb.alpha > 0;
+                    });
+
+                    if (s.screenShake > 0) {
+                        ctx.restore();
+                    }
+
+                    if (s.distance < 500) {
+                        const exitX = CANVAS_WIDTH - (500 - s.distance);
+                        ctx.fillStyle = '#27ae60';
+                        ctx.fillRect(exitX, GROUND_Y - 120, 60, 120);
+                        ctx.fillStyle = '#fff';
+                        ctx.font = 'bold 20px Arial';
+                        ctx.textAlign = 'center';
+                        ctx.fillText('EXIT', exitX + 30, GROUND_Y - 50);
+                        ctx.fillText('퇴근', exitX + 30, GROUND_Y - 25);
+                    }
+
+                    setScore(Math.floor((1000 - s.distance) / 10));
+                    setEnergy(Math.max(0, Math.min(100, s.currentEnergy)));
+                    setTimeLeft(Math.max(0, Math.min(100, s.currentTime)));
+                    setDistanceToExit(Math.max(0, s.distance));
+                    setSpeed(s.currentSpeed);
+
+                    if (s.currentEnergy <= 0 || s.currentTime <= 0) {
+                        setGameState('fail');
+                        return;
+                    }
+
+                    if (s.distance <= 0) {
+                        setGameState('success');
+                        return;
+                    }
+
+                    animationId = requestAnimationFrame(gameLoop);
+                };
+
+                animationId = requestAnimationFrame(gameLoop);
+
+                return () => {
+                    if (animationId) {
+                        cancelAnimationFrame(animationId);
+                    }
+                };
+            }, [gameState]);
+
+            const handleJump = () => {
+                if (gameState === 'start') {
+                    startGame();
+                    return;
+                }
+
+                if (gameState !== 'playing') return;
+
+                const s = stateRef.current;
+                if (!s.isJumping && s.currentEnergy > 5) {
+                    s.isJumping = true;
+                    s.playerVelY = JUMP_FORCE;
+                    s.currentEnergy -= 5;
+                }
+            };
+
+            const startGame = () => {
+                stateRef.current = {
+                    playerY: 0,
+                    playerVelY: 0,
+                    isJumping: false,
+                    runFrame: 0,
+                    obstacles: [],
+                    items: [],
+                    buffs: {
+                        coffeeActive: false,
+                        coffeeEnd: 0,
+                        shieldActive: false,
+                        shieldEnd: 0,
+                        timeFreeze: false,
+                        freezeEnd: 0
+                    },
+                    lastObstacleSpawn: 0,
+                    lastItemSpawn: 0,
+                    lastEnergyDecrease: 0,
+                    lastTimeDecrease: 0,
+                    feedbackTexts: [],
+                    screenShake: 0,
+                    distance: 1000,
+                    currentSpeed: 1.0,
+                    currentEnergy: 100,
+                    currentTime: 100
+                };
+                setScore(0);
+                setEnergy(100);
+                setTimeLeft(100);
+                setDistanceToExit(1000);
+                setSpeed(1.0);
+                setGameState('playing');
+            };
+
+            useEffect(() => {
+                const handleKeyDown = (e) => {
+                    if (e.code === 'Space') {
+                        e.preventDefault();
+                        handleJump();
+                    }
+                };
+
+                window.addEventListener('keydown', handleKeyDown);
+                return () => window.removeEventListener('keydown', handleKeyDown);
+            }, [gameState]);
+
+            return (
+                <div style={{
+                    width: '100vw',
+                    height: '100vh',
+                    display: 'flex',
+                    justifyContent: 'center',
+                    alignItems: 'center',
+                    background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
+                    fontFamily: '"Press Start 2P", "Noto Sans KR", sans-serif',
+                    overflow: 'hidden',
+                    position: 'relative'
+                }}>
+                    <div style={{
+                        position: 'relative',
+                        width: CANVAS_WIDTH,
+                        height: CANVAS_HEIGHT,
+                        boxShadow: '0 20px 60px rgba(0,0,0,0.5)',
+                        borderRadius: '12px',
+                        overflow: 'hidden'
+                    }}>
+                        <canvas
+                            ref={canvasRef}
+                            width={CANVAS_WIDTH}
+                            height={CANVAS_HEIGHT}
+                            onClick={handleJump}
+                            style={{
+                                display: 'block',
+                                cursor: 'pointer'
+                            }}
+                        />
+
+                        <div style={{
+                            position: 'absolute',
+                            left: 20,
+                            top: 100,
+                            width: 40,
+                            height: 300,
+                            background: 'rgba(0,0,0,0.5)',
+                            border: '3px solid #fff',
+                            borderRadius: '8px',
+                            overflow: 'hidden'
+                        }}>
+                            <div style={{
+                                position: 'absolute',
+                                bottom: 0,
+                                width: '100%',
+                                height: `${energy}%`,
+                                background: energy > 30 ? 'linear-gradient(to top, #27ae60, #2ecc71)' : 'linear-gradient(to top, #c0392b, #e74c3c)',
+                                transition: 'height 0.2s ease-out'
+                            }} />
+                            <div style={{
+                                position: 'absolute',
+                                top: -30,
+                                left: 0,
+                                width: '100%',
+                                textAlign: 'center',
+                                color: '#fff',
+                                fontSize: '10px',
+                                fontWeight: 'bold',
+                                textShadow: '2px 2px 4px rgba(0,0,0,0.8)'
+                            }}>
+                                에너지
+                            </div>
+                            <div style={{
+                                position: 'absolute',
+                                bottom: -25,
+                                left: 0,
+                                width: '100%',
+                                textAlign: 'center',
+                                color: '#fff',
+                                fontSize: '10px',
+                                fontWeight: 'bold',
+                                textShadow: '2px 2px 4px rgba(0,0,0,0.8)'
+                            }}>
+                                {Math.floor(energy)}
+                            </div>
+                        </div>
+
+                        <div style={{
+                            position: 'absolute',
+                            right: 20,
+                            top: 100,
+                            width: 40,
+                            height: 300,
+                            background: 'rgba(0,0,0,0.5)',
+                            border: '3px solid #fff',
+                            borderRadius: '8px',
+                            overflow: 'hidden'
+                        }}>
+                            <div style={{
+                                position: 'absolute',
+                                bottom: 0,
+                                width: '100%',
+                                height: `${timeLeft}%`,
+                                background: timeLeft > 30 ? 'linear-gradient(to top, #2980b9, #3498db)' : 'linear-gradient(to top, #d35400, #e67e22)',
+                                transition: 'height 0.2s ease-out'
+                            }} />
+                            <div style={{
+                                position: 'absolute',
+                                top: -30,
+                                left: -10,
+                                width: 60,
+                                textAlign: 'center',
+                                color: '#fff',
+                                fontSize: '9px',
+                                fontWeight: 'bold',
+                                textShadow: '2px 2px 4px rgba(0,0,0,0.8)'
+                            }}>
+                                퇴근시간
+                            </div>
+                            <div style={{
+                                position: 'absolute',
+                                bottom: -25,
+                                left: 0,
+                                width: '100%',
+                                textAlign: 'center',
+                                color: '#fff',
+                                fontSize: '10px',
+                                fontWeight: 'bold',
+                                textShadow: '2px 2px 4px rgba(0,0,0,0.8)'
+                            }}>
+                                {Math.floor(timeLeft)}
+                            </div>
+                        </div>
+
+                        <div style={{
+                            position: 'absolute',
+                            top: 20,
+                            left: '50%',
+                            transform: 'translateX(-50%)',
+                            background: 'rgba(0,0,0,0.7)',
+                            padding: '10px 30px',
+                            borderRadius: '20px',
+                            border: '2px solid #fff',
+                            color: '#fff',
+                            fontSize: '14px',
+                            display: 'flex',
+                            gap: '30px',
+                            textShadow: '2px 2px 4px rgba(0,0,0,0.8)'
+                        }}>
+                            <div>점수: {score}</div>
+                            <div>속도: {speed.toFixed(1)}x</div>
+                            <div>거리: {Math.floor(distanceToExit)}m</div>
+                        </div>
+
+                        {gameState === 'start' && (
+                            <div style={{
+                                position: 'absolute',
+                                top: 0,
+                                left: 0,
+                                width: '100%',
+                                height: '100%',
+                                background: 'rgba(0,0,0,0.85)',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                justifyContent: 'center',
+                                alignItems: 'center',
+                                gap: '30px',
+                                color: '#fff',
+                                textAlign: 'center',
+                                padding: '40px'
+                            }}>
+                                <h1 style={{
+                                    fontSize: '36px',
+                                    margin: 0,
+                                    color: '#FFD700',
+                                    textShadow: '4px 4px 8px rgba(0,0,0,0.8)'
+                                }}>
+                                    퇴근 러너
+                                </h1>
+                                <div style={{
+                                    fontSize: '14px',
+                                    lineHeight: '24px',
+                                    maxWidth: '600px'
+                                }}>
+                                    <p>🏃‍♂️ 직장인이 되어 퇴근길을 달려보세요!</p>
+                                    <p>⚡ 에너지가 다 떨어지거나 시간이 다 되면<br/>퇴근 못 하고 야근 확정!</p>
+                                    <p>🎯 에너지가 충분한 상태로 목적지까지 가면<br/>칼퇴 성공!</p>
+                                    <p style={{ marginTop: '20px', fontSize: '16px', color: '#FFD700' }}>
+                                        클릭/스페이스로 점프!
+                                    </p>
+                                </div>
+                                <button
+                                    onClick={startGame}
+                                    style={{
+                                        padding: '15px 40px',
+                                        fontSize: '18px',
+                                        background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
+                                        color: '#fff',
+                                        border: '3px solid #fff',
+                                        borderRadius: '50px',
+                                        cursor: 'pointer',
+                                        fontFamily: '"Press Start 2P", sans-serif',
+                                        boxShadow: '0 8px 20px rgba(0,0,0,0.3)',
+                                        transition: 'all 0.3s ease',
+                                        marginTop: '20px'
+                                    }}
+                                    onMouseEnter={(e) => {
+                                        e.target.style.transform = 'scale(1.1)';
+                                        e.target.style.boxShadow = '0 12px 30px rgba(0,0,0,0.5)';
+                                    }}
+                                    onMouseLeave={(e) => {
+                                        e.target.style.transform = 'scale(1)';
+                                        e.target.style.boxShadow = '0 8px 20px rgba(0,0,0,0.3)';
+                                    }}
+                                >
+                                    시작하기
+                                </button>
+                            </div>
+                        )}
+
+                        {gameState === 'success' && (
+                            <div style={{
+                                position: 'absolute',
+                                top: 0,
+                                left: 0,
+                                width: '100%',
+                                height: '100%',
+                                background: 'linear-gradient(135deg, rgba(39, 174, 96, 0.95) 0%, rgba(46, 204, 113, 0.95) 100%)',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                justifyContent: 'center',
+                                alignItems: 'center',
+                                gap: '30px',
+                                color: '#fff',
+                                textAlign: 'center',
+                                padding: '40px'
+                            }}>
+                                <h1 style={{
+                                    fontSize: '48px',
+                                    margin: 0,
+                                    color: '#FFD700',
+                                    textShadow: '4px 4px 8px rgba(0,0,0,0.8)',
+                                    animation: 'bounce 0.5s ease-in-out infinite alternate'
+                                }}>
+                                    🎉 칼퇴 성공! 🎉
+                                </h1>
+                                <div style={{
+                                    fontSize: '16px',
+                                    lineHeight: '28px',
+                                    maxWidth: '600px',
+                                    background: 'rgba(0,0,0,0.3)',
+                                    padding: '20px',
+                                    borderRadius: '12px'
+                                }}>
+                                    <p style={{ fontWeight: 'bold' }}>
+                                        에너지가 충분한 상태로<br/>목적지까지 가면 칼퇴 성공!
+                                    </p>
+                                    <p style={{ marginTop: '20px', fontSize: '20px', color: '#FFD700' }}>
+                                        최종 점수: {score}점
+                                    </p>
+                                </div>
+                                <button
+                                    onClick={() => setGameState('start')}
+                                    style={{
+                                        padding: '15px 40px',
+                                        fontSize: '18px',
+                                        background: '#fff',
+                                        color: '#27ae60',
+                                        border: '3px solid #FFD700',
+                                        borderRadius: '50px',
+                                        cursor: 'pointer',
+                                        fontFamily: '"Press Start 2P", sans-serif',
+                                        boxShadow: '0 8px 20px rgba(0,0,0,0.3)',
+                                        transition: 'all 0.3s ease'
+                                    }}
+                                    onMouseEnter={(e) => {
+                                        e.target.style.transform = 'scale(1.1)';
+                                    }}
+                                    onMouseLeave={(e) => {
+                                        e.target.style.transform = 'scale(1)';
+                                    }}
+                                >
+                                    다시 하기
+                                </button>
+                            </div>
+                        )}
+
+                        {gameState === 'fail' && (
+                            <div style={{
+                                position: 'absolute',
+                                top: 0,
+                                left: 0,
+                                width: '100%',
+                                height: '100%',
+                                background: 'linear-gradient(135deg, rgba(192, 57, 43, 0.95) 0%, rgba(231, 76, 60, 0.95) 100%)',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                justifyContent: 'center',
+                                alignItems: 'center',
+                                gap: '30px',
+                                color: '#fff',
+                                textAlign: 'center',
+                                padding: '40px'
+                            }}>
+                                <h1 style={{
+                                    fontSize: '48px',
+                                    margin: 0,
+                                    color: '#FFD700',
+                                    textShadow: '4px 4px 8px rgba(0,0,0,0.8)',
+                                    animation: 'shake 0.5s ease-in-out infinite'
+                                }}>
+                                    😭 야근 확정! 😭
+                                </h1>
+                                <div style={{
+                                    fontSize: '16px',
+                                    lineHeight: '28px',
+                                    maxWidth: '600px',
+                                    background: 'rgba(0,0,0,0.3)',
+                                    padding: '20px',
+                                    borderRadius: '12px'
+                                }}>
+                                    <p style={{ fontWeight: 'bold' }}>
+                                        에너지가 다 떨어지거나<br/>시간이 다 되면<br/>퇴근 못 하고 야근 확정!
+                                    </p>
+                                    <p style={{ marginTop: '20px', fontSize: '18px' }}>
+                                        점수: {score}점
+                                    </p>
+                                </div>
+                                <button
+                                    onClick={() => setGameState('start')}
+                                    style={{
+                                        padding: '15px 40px',
+                                        fontSize: '18px',
+                                        background: '#fff',
+                                        color: '#e74c3c',
+                                        border: '3px solid #FFD700',
+                                        borderRadius: '50px',
+                                        cursor: 'pointer',
+                                        fontFamily: '"Press Start 2P", sans-serif',
+                                        boxShadow: '0 8px 20px rgba(0,0,0,0.3)',
+                                        transition: 'all 0.3s ease'
+                                    }}
+                                    onMouseEnter={(e) => {
+                                        e.target.style.transform = 'scale(1.1)';
+                                    }}
+                                    onMouseLeave={(e) => {
+                                        e.target.style.transform = 'scale(1)';
+                                    }}
+                                >
+                                    다시 도전
+                                </button>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        }
+
+        // Render the app
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<OfficeEscapeRunner />);
+    </script>
+</body>
+</html>
